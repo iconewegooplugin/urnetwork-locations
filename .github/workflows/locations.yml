@@ -1,0 +1,35 @@
+name: Refresh locations mirror
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch locations (public endpoint, counts only)
+        run: |
+          curl -s -X POST https://api.bringyour.com/network/find-provider-locations \
+            -H 'Content-Type: application/json' -d '{"query":""}' -o /tmp/raw.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/raw.json'))
+          locs = [{k: o.get(k) for k in ('location_id','location_type','name','country',
+                   'country_code','provider_count','stable','strong_privacy')}
+                  for o in d.get('locations', [])]
+          if not locs:
+              raise SystemExit('empty locations, keeping old mirror')
+          json.dump({'locations': locs, 'country_count': d.get('country_count')},
+                    open('locations.json', 'w'))
+          print(len(locs), 'locations')
+          PY
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add locations.json
+          git diff --cached --quiet || git commit -m "Refresh locations mirror"
+          git push
